@@ -136,7 +136,8 @@ export function stageShot(name, world) {
     spawnSparks(world.sparks, contactX, contactY, 30, '#ffe066', 1.6);
     spawnSparks(world.sparks, contactX, contactY + 20, 12, '#2fd8c8', 1.5);
     // The number floats above the fighters' heads, against the sky.
-    spawnDamageNumber(world.floaters, contactX, contactY - 96, '-15', '#ff9a3c', 40);
+    // Raised from -96 to -112 so it clears the "BRAM" name label below it.
+    spawnDamageNumber(world.floaters, contactX, contactY - 112, '-15', '#ff9a3c', 40);
     return { screen: SCREEN_PLAY };
   }
   // winner

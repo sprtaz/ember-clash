@@ -575,6 +575,10 @@ function drawTitle(ctx, world, t) {
   text(ctx, 'KITE: fast hands, quick feet, dashing strikes', 950, 292, 15, PALETTE.muted, 'center', 600);
 
   const pulse = 0.65 + Math.sin(t * 4) * 0.35;
+  // Dark pill behind the cue so it reads as a button, not text over shins.
+  ctx.fillStyle = 'rgba(12, 8, 20, 0.65)';
+  roundRect(ctx, 240, 552, 800, 50, 25);
+  ctx.fill();
   ctx.globalAlpha = pulse;
   text(ctx, world.cpuEnabled ? `CPU OPPONENT: ${CPU_LEVELS[world.cpuDifficulty ?? 1].name} — PRESS ENTER TO FIGHT` : 'PRESS ENTER OR CLICK TO FIGHT', 640, 584, 28, PALETTE.text, 'center', 800);
   ctx.globalAlpha = 1;
