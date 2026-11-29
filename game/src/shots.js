@@ -1,13 +1,14 @@
 // EMBER CLASH — the screenshot scenes behind ?shot=title|fight|special|winner.
 // Each one puts the real world into a reachable game state and renders it
 // with the same renderer the loop uses, so the frame is what the game
-// really looks like. The play scene is driven by scripted inputs for a
-// fixed number of steps, so the same seed always gives the same frame.
+// really looks like. The fight scenes freeze at the exact moment a hit
+// lands (hitstop), while sparks and damage numbers are still alive —
+// never after the particles have expired and the fighters gone idle.
 
 import { PHASE_FIGHT, PHASE_MATCH_END, beginMatch, createWorld, stepWorld } from './game.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { blankInput } from './game.js';
-import { spawnSparks } from './combat.js';
+import { spawnDamageNumber, spawnShockwave, spawnSparks } from './combat.js';
 
 function scriptedInput(world, frame) {
   // The first 90 frames are the round intro (inputs ignored there); index
@@ -26,9 +27,10 @@ function scriptedInput(world, frame) {
 /**
  * Stage the named scene and return the screen to draw over it.
  * title: the title screen with both fighters posed on the stage.
- * fight: mid-fight, both fighters close, a spark burst in the air.
- * special: Kite's dash strike connecting, embers everywhere.
- * winner: the match-end screen with a champion and a fallen foe.
+ * fight: the frozen clash — both mid-swing, fists meeting, sparks and a
+ *   damage number still in the air.
+ * special: Kite's dash strike connecting, banner up, shockwave out.
+ * winner: the match-end screen with a champion, a fallen foe, confetti.
  */
 export function stageShot(name, world) {
   if (name === 'title') {
@@ -36,48 +38,100 @@ export function stageShot(name, world) {
   }
   if (name === 'fight') {
     beginMatch(world);
-    for (let frame = 0; frame < 230; frame += 1) {
+    // Run the script only until the first hit freezes the world in hitstop.
+    for (let frame = 0; frame < 400; frame += 1) {
       stepWorld(world, scriptedInput(world, frame), 1 / 60);
       if (world.phase !== PHASE_FIGHT && frame > 100) break;
+      if (world.hitstop > 0) break;
     }
-    // Make sure both fighters are visibly close and mid-action.
+    // Freeze the clash: Bram's heavy meets Kite's light, fists touching.
+    // Clear the sim's own announcement, sparks and numbers first, so the
+    // staged ones are the only ones in the frame (no duplicate "-12", no
+    // FIGHT! across the sun, no white hit-flash ghost).
+    world.announcement = '';
+    world.announceT = 99;
+    world.sparks.length = 0;
+    world.floaters.length = 0;
+    world.a.x = 600;
+    world.b.x = 710;
+    world.a.facing = 1;
+    world.b.facing = -1;
+    world.a.attack = { kind: 'heavy', t: 0.19, def: world.a.def.heavy, hasHit: true };
+    world.a.state = 'attack';
+    world.a.stateT = 0.19;
+    world.a.flash = 0;
+    world.b.attack = { kind: 'light', t: 0.07, def: world.b.def.light, hasHit: true };
+    world.b.state = 'attack';
+    world.b.stateT = 0.07;
+    world.b.flash = 0;
     world.a.hp = 78;
+    world.a.hpShown = 88;
     world.b.hp = 86;
-    spawnSparks(world.sparks, 640, 480, 12, '#ffe066');
+    world.b.hpShown = 96;
+    world.hitstop = 0.1;
+    world.shake = 6;
+    world.combo = { count: 2, attacker: 0, timer: 1.2 };
+    const cx = 655;
+    const cy = 512;
+    spawnSparks(world.sparks, cx, cy, 36, '#ffe066', 1.8);
+    spawnSparks(world.sparks, cx, cy + 20, 12, '#ff9a3c', 1.5);
+    spawnDamageNumber(world.floaters, cx, cy - 42, '-12', '#fff6e8', 40);
+    spawnDamageNumber(world.floaters, cx, cy - 116, '2 HITS!', world.a.def.accent, 32);
     return { screen: SCREEN_PLAY };
   }
   if (name === 'special') {
     beginMatch(world);
-    for (let frame = 0; frame < 130; frame += 1) {
+    // Kite closes in, then dashes: freeze the instant the special lands.
+    for (let frame = 0; frame < 400; frame += 1) {
       const snap = { p1: blankInput(), p2: blankInput(), confirm: false, pause: false, mute: false, rematch: false, cpu: false };
-      if (frame >= 90 && frame < 120) snap.p2.left = true;
+      if (frame >= 90 && frame < 150) snap.p2.left = true;
+      if (frame === 150) snap.p2.pressedSpecial = true;
       stepWorld(world, snap, 1 / 60);
+      if (world.phase !== PHASE_FIGHT && frame > 100) break;
+      if (world.hitstop > 0 && frame > 150) break;
     }
-    // Kite dashes in and the special lands: force the pose and the burst.
-    // No hit-flash here: in a still frame it reads as a white ghost.
-    world.b.x = world.a.x + 130;
-    world.b.facing = -1;
-    world.a.facing = 1;
-    world.b.attack = { kind: 'special', t: 0.12, def: world.b.def.special, hasHit: true };
+    // Keep the lunge close to Bram: Kite on the left, dashing right into him.
+    world.b.x = world.a.x - 120;
+    world.b.facing = 1;
+    world.a.facing = -1;
+    // Clear the sim's announcement and particles, so the banner is the only
+    // big text and the staged burst is the only one in the frame.
+    world.announcement = '';
+    world.announceT = 99;
+    world.sparks.length = 0;
+    world.floaters.length = 0;
+    // Kite mid-lunge, Bram reeling from the hit.
+    world.b.attack = { kind: 'special', t: 0.14, def: world.b.def.special, hasHit: true };
     world.b.state = 'attack';
-    world.b.stateT = 0.12;
-    world.a.hp = 61;
-    world.b.hp = 94;
-    world.a.flash = 0;
+    world.b.stateT = 0.14;
     world.a.hitStun = 0.3;
     world.a.state = 'hit';
-    world.shake = 8;
-    world.announcement = '';
-    spawnSparks(world.sparks, world.a.x + 20, 480, 26, '#ffe066');
-    spawnSparks(world.sparks, world.a.x - 10, 500, 10, '#ff9a3c');
+    world.a.flash = 0;
+    world.a.hp = 70;
+    world.a.hpShown = 85;
+    world.b.hp = 94;
+    world.b.hpShown = 100;
+    world.shake = 10;
+    world.hitstop = 0.2;
+    const contactX = world.a.x - 30;
+    const contactY = 512;
+    world.specialBanner = { text: 'GALE DASH!', color: world.b.def.color, t: 0.15 };
+    spawnShockwave(world.shockwaves, contactX, world.b.def.color);
+    spawnSparks(world.sparks, contactX, contactY, 30, '#ffe066', 1.6);
+    spawnSparks(world.sparks, contactX, contactY + 20, 12, '#2fd8c8', 1.5);
+    // The number floats above the fighters' heads, against the sky.
+    spawnDamageNumber(world.floaters, contactX, contactY - 96, '-15', '#ff9a3c', 40);
     return { screen: SCREEN_PLAY };
   }
   // winner
   beginMatch(world);
   world.wins = [2, 1];
   world.round = 3;
+  world.timer = 23; // frozen at the KO, not reset to 60
   world.a.hp = 34;
+  world.a.hpShown = 34;
   world.b.hp = 0;
+  world.b.hpShown = 12; // the ghost bar still draining on the empty bar
   world.a.state = 'win';
   world.b.state = 'ko';
   world.b.koT = 1.2;
@@ -85,5 +139,24 @@ export function stageShot(name, world) {
   world.phase = PHASE_MATCH_END;
   world.announcement = 'BRAM WINS!';
   world.announceT = 0.5;
+  // Confetti, fixed positions (the shot paints once, so it never falls).
+  const colors = ['#ffd23e', '#ff7a2f', '#2fd8c8', '#fff6e8', '#ff5a4e'];
+  let seed = 12345;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  world.confetti = [];
+  for (let i = 0; i < 42; i += 1) {
+    world.confetti.push({
+      x: 90 + rand() * 1100,
+      y: 20 + rand() * 300,
+      vy: 0,
+      seed: rand() * 10,
+      size: 6 + rand() * 6,
+      color: colors[i % colors.length],
+      life: 3.2,
+    });
+  }
   return { screen: SCREEN_OVER };
 }

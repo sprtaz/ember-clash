@@ -6,7 +6,7 @@ import { BRAM, FIELD, KITE, ROUNDS_TO_WIN, ROUND_TIME, START_GAP, STEP } from '.
 import { createFighter, resetFighter, specialCooldownLeft, startAttack, updateFighter } from './fighters.js';
 import { resolveCombat, separateFighters } from './combat.js';
 import { createCpu, cpuInput } from './cpu.js';
-import { playBell, playJump, playKo, playSwing } from './audio.js';
+import { playBell, playFightSting, playJump, playKo, playSwing } from './audio.js';
 
 /** Phases the match moves through, in order. */
 export const PHASE_TITLE = 'title';
@@ -31,6 +31,11 @@ export function createWorld() {
     shake: 0,
     sparks: [],
     floaters: [],
+    shockwaves: [],
+    confetti: [],
+    specialBanner: null, // { text, color, t } while a special banner is up
+    combo: { count: 0, attacker: null, timer: 0 },
+    roundDrawn: false, // the last round ended in a draw, so it replays
     announcement: '',
     announceT: 0,
     cpu: createCpu(),
@@ -58,6 +63,12 @@ function startRound(world) {
   world.shake = 0;
   world.sparks.length = 0;
   world.floaters.length = 0;
+  world.shockwaves.length = 0;
+  world.specialBanner = null;
+  world.combo.count = 0;
+  world.combo.attacker = null;
+  world.combo.timer = 0;
+  world.roundDrawn = false;
   world.timeout = false;
   world.phase = PHASE_INTRO;
   world.phaseT = 0;
@@ -65,8 +76,19 @@ function startRound(world) {
   world.announceT = 0;
 }
 
-/** The round's winner takes the round; two rounds take the match. */
+/** The round's winner takes the round; two rounds take the match.
+ *  A null winner is a draw: nobody scores, the round replays. */
 function endRound(world, winnerIndex) {
+  if (winnerIndex === null) {
+    world.lastRoundWinner = null;
+    world.roundDrawn = true;
+    world.phase = PHASE_ROUND_END;
+    world.announcement = 'DRAW!';
+    world.phaseT = 0;
+    world.announceT = 0;
+    playKo();
+    return;
+  }
   world.lastRoundWinner = winnerIndex;
   world.wins[winnerIndex] += 1;
   const winner = winnerIndex === 0 ? world.a : world.b;
@@ -118,6 +140,36 @@ export function stepWorld(world, snap, dt) {
     f.y -= 46 * dt;
     if (f.life <= 0) world.floaters.splice(i, 1);
   }
+  // The combo window runs out; the health bar's ghost drains toward the real hp.
+  if (world.combo.timer > 0) {
+    world.combo.timer -= dt;
+    if (world.combo.timer <= 0) {
+      world.combo.count = 0;
+      world.combo.attacker = null;
+    }
+  }
+  for (const f of [world.a, world.b]) {
+    if (f.hpShown > f.hp) f.hpShown = Math.max(f.hp, f.hpShown - 45 * dt);
+  }
+  // A special banner lives about a second; shockwaves expand and fade.
+  if (world.specialBanner) {
+    world.specialBanner.t += dt;
+    if (world.specialBanner.t > 1.2) world.specialBanner = null;
+  }
+  for (let i = world.shockwaves.length - 1; i >= 0; i -= 1) {
+    const w = world.shockwaves[i];
+    w.life -= dt;
+    w.r += 640 * dt;
+    if (w.life <= 0 || w.r >= w.maxR) world.shockwaves.splice(i, 1);
+  }
+  // Confetti drifts down over the winner screen.
+  for (let i = world.confetti.length - 1; i >= 0; i -= 1) {
+    const c = world.confetti[i];
+    c.life -= dt;
+    c.y += c.vy * dt;
+    c.x += Math.sin(c.life * 6 + c.seed) * 30 * dt;
+    if (c.life <= 0 || c.y > FIELD.height) world.confetti.splice(i, 1);
+  }
 
   switch (world.phase) {
     case PHASE_TITLE: {
@@ -134,6 +186,7 @@ export function stepWorld(world, snap, dt) {
         world.announcement = 'FIGHT!';
         world.announceT = 0;
         playBell();
+        playFightSting();
       }
       if (world.phaseT >= 1.5) {
         world.phase = PHASE_FIGHT;
@@ -168,12 +221,16 @@ export function stepWorld(world, snap, dt) {
       separateFighters(world.a, world.b);
       resolveCombat(world);
 
-      if (world.a.hp <= 0 || world.b.hp <= 0) {
+      if (world.a.hp <= 0 && world.b.hp <= 0) {
+        // A simultaneous KO is a draw: the round replays, nobody scores.
+        endRound(world, null);
+      } else if (world.a.hp <= 0 || world.b.hp <= 0) {
         endRound(world, world.a.hp <= 0 ? 1 : 0);
       } else if (world.timer <= 0) {
         world.timer = 0;
         world.timeout = true;
-        endRound(world, world.a.hp === world.b.hp ? 0 : world.a.hp > world.b.hp ? 0 : 1);
+        // Equal health on time is a draw, not a free round for Bram.
+        endRound(world, world.a.hp === world.b.hp ? null : world.a.hp > world.b.hp ? 0 : 1);
       }
       break;
     }
@@ -182,7 +239,8 @@ export function stepWorld(world, snap, dt) {
       world.a.koT += dt;
       world.b.koT += dt;
       if (world.phaseT >= 2.4) {
-        world.round += 1;
+        // A drawn round replays at the same round number.
+        if (!world.roundDrawn) world.round += 1;
         startRound(world);
       }
       break;
@@ -191,6 +249,19 @@ export function stepWorld(world, snap, dt) {
       world.phaseT += dt;
       const winner = world.matchWinner === 0 ? world.a : world.b;
       winner.state = 'win';
+      // Rain confetti over the champion for the first couple of seconds.
+      if (world.phaseT < 2.5 && world.confetti.length < 90 && Math.random() < 0.5) {
+        const colors = ['#ffd23e', '#ff7a2f', '#2fd8c8', '#fff6e8', '#ff5a4e'];
+        world.confetti.push({
+          x: 80 + Math.random() * (FIELD.width - 160),
+          y: -12,
+          vy: 110 + Math.random() * 120,
+          seed: Math.random() * 10,
+          size: 6 + Math.random() * 6,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          life: 3.2,
+        });
+      }
       break;
     }
     default:

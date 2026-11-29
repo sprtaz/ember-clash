@@ -49,22 +49,13 @@ function drawStage(ctx, t) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
 
-  // Low sun, glowing.
-  const sunX = 640;
-  const sunY = 400;
-  const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 220);
-  glow.addColorStop(0, PALETTE.sunGlow);
-  glow.addColorStop(1, 'rgba(255, 210, 62, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(sunX - 220, sunY - 220, 440, 440);
-  ctx.fillStyle = PALETTE.sun;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 58, 0, TAU);
-  ctx.fill();
+  // Low sun, glowing — high enough to clear the skyline, never cut by it.
+  drawSun(ctx);
 
-  // Rooftop skyline, far and near, with lit windows.
-  drawSkyline(ctx, 520, PALETTE.skylineFar, 0.6, 7);
-  drawSkyline(ctx, 560, PALETTE.skylineNear, 1, 13);
+  // Rooftop skyline, far and near, with lit windows. Both rows sit on the
+  // ground line, so no building ever swallows the sun.
+  drawSkyline(ctx, 600, PALETTE.skylineFar, 0.6, 7);
+  drawSkyline(ctx, FIELD.groundY, PALETTE.skylineNear, 1, 13);
 
   // Wooden arena floor.
   ctx.fillStyle = PALETTE.ground;
@@ -85,6 +76,21 @@ function drawStage(ctx, t) {
   // Braziers at both edges, flames flickering.
   drawTorch(ctx, 56, t);
   drawTorch(ctx, FIELD.width - 56, t);
+}
+
+/** The sun and its glow, drawn bright wherever it is needed. */
+function drawSun(ctx) {
+  const sunX = 640;
+  const sunY = 335;
+  const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 220);
+  glow.addColorStop(0, PALETTE.sunGlow);
+  glow.addColorStop(1, 'rgba(255, 210, 62, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(sunX - 220, sunY - 220, 440, 440);
+  ctx.fillStyle = PALETTE.sun;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 58, 0, TAU);
+  ctx.fill();
 }
 
 function drawSkyline(ctx, baseY, color, scale, seed) {
@@ -133,14 +139,17 @@ function drawTorch(ctx, x, t) {
 
 /**
  * One fighter, drawn from its pose. The two read apart at a glance:
- * Bram is a wide slab of ember orange; Kite is a slim teal streak with a
- * headband whose ties trail behind. `t` is wall-clock seconds, for idle bob.
+ * Bram is a wide slab of ember orange with shoulder pads and a topknot;
+ * Kite is a slim teal streak with a long headband whose ties trail behind.
+ * `t` is wall-clock seconds, for idle bob. `u` scales the v1 drawing (made
+ * for 148 px tall) up to the fighter's real height.
  */
 export function drawFighter(ctx, f, t) {
   const d = f.def;
   const dir = f.facing;
   const bob = f.state === 'idle' ? Math.sin(t * 2.4 + f.x) * 2 : 0;
   const flash = f.flash > 0;
+  const u = d.height / 148;
 
   // Ground shadow, shrinking when airborne.
   const airH = Math.max(0, FIELD.groundY - f.y);
@@ -154,27 +163,49 @@ export function drawFighter(ctx, f, t) {
   ctx.translate(f.x, f.y - bob);
   ctx.scale(dir, 1);
 
-  // KO: flat on the floor, out cold.
+  // KO: flat on the floor, out cold — tilted, with stars circling the head.
   if (f.state === 'ko') {
     ctx.restore();
     ctx.save();
     ctx.translate(f.x, FIELD.groundY + 8);
-    ctx.rotate(dir * 0.06);
+    ctx.rotate(dir * 0.12);
     ctx.fillStyle = d.dark;
-    roundRect(ctx, -d.width / 2 - 6, -26, d.width + 12, 26, 10);
+    roundRect(ctx, -d.width / 2 - 6, -26 * u, d.width + 12, 26 * u, 10 * u);
     ctx.fill();
+    // A bent knee, so the body is a fallen fighter, not a capsule.
+    ctx.fillStyle = d.dark;
+    ctx.save();
+    ctx.translate(-d.width / 4, -26 * u);
+    ctx.rotate(-0.7);
+    roundRect(ctx, -6 * u, -22 * u, 12 * u, 24 * u, 5 * u);
+    ctx.fill();
+    ctx.restore();
     ctx.fillStyle = d.skin;
     ctx.beginPath();
-    ctx.arc(dir * (d.width / 2 + 10), -18, 13, 0, TAU);
+    ctx.arc(dir * (d.width / 2 + 10), -18 * u, 13 * u, 0, TAU);
     ctx.fill();
     ctx.strokeStyle = '#fff6e8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2 * u;
     ctx.beginPath();
-    ctx.moveTo(dir * (d.width / 2 + 4), -22);
-    ctx.lineTo(dir * (d.width / 2 + 16), -14);
-    ctx.moveTo(dir * (d.width / 2 + 16), -22);
-    ctx.lineTo(dir * (d.width / 2 + 4), -14);
+    ctx.moveTo(dir * (d.width / 2 + 4), -22 * u);
+    ctx.lineTo(dir * (d.width / 2 + 16), -14 * u);
+    ctx.moveTo(dir * (d.width / 2 + 16), -22 * u);
+    ctx.lineTo(dir * (d.width / 2 + 4), -14 * u);
     ctx.stroke();
+    // Dizzy stars above the head.
+    ctx.strokeStyle = d.accent;
+    ctx.lineWidth = 2.5 * u;
+    const starY = -44 * u;
+    for (const sx of [-14, 2, 16]) {
+      const x = dir * (d.width / 2 + 10) + sx * u;
+      const y = starY + (sx % 2 === 0 ? 0 : -6 * u);
+      ctx.beginPath();
+      ctx.moveTo(x - 5 * u, y);
+      ctx.lineTo(x + 5 * u, y);
+      ctx.moveTo(x, y - 5 * u);
+      ctx.lineTo(x, y + 5 * u);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
@@ -185,17 +216,20 @@ export function drawFighter(ctx, f, t) {
   const shoulderY = -h * 0.86;
   const headY = -h * 0.94;
   const wide = d.width / 2;
+  // Kite's torso is slimmer than his hurtbox; Bram fills his whole width.
+  const torsoW = d.id === 'kite' ? d.width * 0.82 : d.width;
+  const torsoX = -torsoW / 2;
 
   // Legs.
-  const legSwing = f.state === 'walk' ? Math.sin(f.walkPhase) * 12 : 0;
-  const crouch = f.state === 'block' ? 8 : 0;
-  limb(ctx, 0, hipY + crouch, -14 + legSwing, 0, 11, d.dark);
-  limb(ctx, 0, hipY + crouch, 14 - legSwing, 0, 11, d.dark);
+  const legSwing = f.state === 'walk' ? Math.sin(f.walkPhase) * 12 * u : 0;
+  const crouch = f.state === 'block' ? 8 * u : 0;
+  limb(ctx, 0, hipY + crouch, -14 * u + legSwing, 0, 11 * u, d.dark);
+  limb(ctx, 0, hipY + crouch, 14 * u - legSwing, 0, 11 * u, d.dark);
   // Feet.
   ctx.fillStyle = d.dark;
   ctx.beginPath();
-  ctx.ellipse(-14 + legSwing, -2, 11, 5, 0, 0, TAU);
-  ctx.ellipse(14 - legSwing, -2, 11, 5, 0, 0, TAU);
+  ctx.ellipse(-14 * u + legSwing, -2, 11 * u, 5 * u, 0, 0, TAU);
+  ctx.ellipse(14 * u - legSwing, -2, 11 * u, 5 * u, 0, 0, TAU);
   ctx.fill();
 
   // Torso, leaning into the pose.
@@ -203,42 +237,50 @@ export function drawFighter(ctx, f, t) {
   ctx.translate(0, hipY + crouch);
   ctx.rotate(lean);
   ctx.fillStyle = flash ? '#ffffff' : d.color;
-  roundRect(ctx, -wide, shoulderY - hipY - 6, d.width, h * 0.42, 12);
+  roundRect(ctx, torsoX, shoulderY - hipY - 6 * u, torsoW, h * 0.42, 12 * u);
   ctx.fill();
+  if (d.id === 'bram') {
+    // Shoulder pads: the grappler's slab silhouette.
+    ctx.fillStyle = flash ? '#ffffff' : d.dark;
+    roundRect(ctx, torsoX - 4 * u, shoulderY - hipY - 12 * u, 22 * u, 16 * u, 7 * u);
+    ctx.fill();
+    roundRect(ctx, -torsoX - 18 * u, shoulderY - hipY - 12 * u, 22 * u, 16 * u, 7 * u);
+    ctx.fill();
+  }
   // Belt and chest mark.
   ctx.fillStyle = d.dark;
-  ctx.fillRect(-wide, -h * 0.14, d.width, 8);
+  ctx.fillRect(torsoX, -h * 0.14, torsoW, (d.id === 'bram' ? 10 : 7) * u);
   ctx.fillStyle = d.accent;
   ctx.beginPath();
-  ctx.arc(0, -h * 0.28, 7, 0, TAU);
+  ctx.arc(0, -h * 0.28, 7 * u, 0, TAU);
   ctx.fill();
   ctx.restore();
 
   // Head.
   ctx.fillStyle = flash ? '#ffffff' : d.skin;
   ctx.beginPath();
-  ctx.arc(6, headY + crouch, 15, 0, TAU);
+  ctx.arc(6 * u, headY + crouch, 15 * u, 0, TAU);
   ctx.fill();
   // Eyes: a hard stare toward the foe.
   ctx.fillStyle = '#1a1210';
-  ctx.fillRect(12, headY - 3 + crouch, 5, 3);
+  ctx.fillRect(12 * u, headY - 3 * u + crouch, 5 * u, 3 * u);
   if (d.id === 'bram') {
-    // Heavy brow and a topknot.
+    // Heavy brow and a big topknot.
     ctx.fillStyle = '#2a1a10';
-    ctx.fillRect(-8, headY - 16 + crouch, 26, 6);
+    ctx.fillRect(-8 * u, headY - 16 * u + crouch, 26 * u, 6 * u);
     ctx.beginPath();
-    ctx.arc(0, headY - 16 + crouch, 6, 0, TAU);
+    ctx.arc(0, headY - 16 * u + crouch, 8 * u, 0, TAU);
     ctx.fill();
   } else {
-    // Headband with ties trailing behind.
+    // Headband with long ties trailing behind.
     ctx.fillStyle = d.accent;
-    ctx.fillRect(-10, headY - 10 + crouch, 32, 6);
-    const flutter = Math.sin(t * 7 + f.x) * 5;
-    limb(ctx, -10, headY - 7 + crouch, -30, headY + 4 + flutter, 4, d.accent);
-    limb(ctx, -10, headY - 7 + crouch, -26, headY + 12 + flutter, 4, d.dark);
+    ctx.fillRect(-10 * u, headY - 10 * u + crouch, 32 * u, 6 * u);
+    const flutter = Math.sin(t * 7 + f.x) * 5 * u;
+    limb(ctx, -10 * u, headY - 7 * u + crouch, -46 * u, headY + 4 * u + flutter, 4 * u, d.accent);
+    limb(ctx, -10 * u, headY - 7 * u + crouch, -40 * u, headY + 14 * u + flutter, 4 * u, d.dark);
   }
 
-  drawArms(ctx, f, shoulderY, hipY, crouch, flash);
+  drawArms(ctx, f, shoulderY, hipY, crouch, flash, u);
   ctx.restore();
 }
 
@@ -263,41 +305,43 @@ function poseLean(f) {
 }
 
 /** Arms for every pose: idle guard, reaching punches, crossed block, raised win. */
-function drawArms(ctx, f, shoulderY, hipY, crouch, flash) {
+function drawArms(ctx, f, shoulderY, hipY, crouch, flash, u) {
   const d = f.def;
   const skin = flash ? '#ffffff' : d.skin;
   const glove = flash ? '#ffffff' : d.dark;
-  const sx = 4;
-  const sy = shoulderY + 4 + crouch;
+  // Kite's arms are slimmer; Bram's are thicker.
+  const lw = d.id === 'kite' ? 0.85 : 1.05;
+  const sx = 4 * u;
+  const sy = shoulderY + 4 * u + crouch;
 
   if (f.state === 'win') {
-    limb(ctx, sx, sy, 26, sy - 52, 10, skin);
+    limb(ctx, sx, sy, 26 * u, sy - 52 * u, 10 * u * lw, skin);
     ctx.fillStyle = glove;
     ctx.beginPath();
-    ctx.arc(26, sy - 56, 9, 0, TAU);
+    ctx.arc(26 * u, sy - 56 * u, 9 * u, 0, TAU);
     ctx.fill();
-    limb(ctx, sx, sy, 22, sy + 26, 10, skin);
+    limb(ctx, sx, sy, 22 * u, sy + 26 * u, 10 * u * lw, skin);
     return;
   }
   if (f.state === 'block') {
-    limb(ctx, sx, sy, 34, sy + 6, 11, skin);
-    limb(ctx, sx, sy + 14, 32, sy - 6, 11, skin);
+    limb(ctx, sx, sy, 34 * u, sy + 6 * u, 11 * u * lw, skin);
+    limb(ctx, sx, sy + 14 * u, 32 * u, sy - 6 * u, 11 * u * lw, skin);
     ctx.fillStyle = glove;
     ctx.beginPath();
-    ctx.arc(36, sy + 2, 10, 0, TAU);
-    ctx.arc(34, sy - 8, 10, 0, TAU);
+    ctx.arc(36 * u, sy + 2 * u, 10 * u, 0, TAU);
+    ctx.arc(34 * u, sy - 8 * u, 10 * u, 0, TAU);
     ctx.fill();
     // The block reads: a faint blue arc in front of the guard.
     ctx.strokeStyle = 'rgba(159, 216, 255, 0.7)';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3 * u;
     ctx.beginPath();
-    ctx.arc(40, sy - 2, 26, -1.1, 1.1);
+    ctx.arc(40 * u, sy - 2 * u, 26 * u, -1.1, 1.1);
     ctx.stroke();
     return;
   }
   if (f.state === 'hit') {
-    limb(ctx, sx, sy, -16, sy - 34, 10, skin);
-    limb(ctx, sx, sy + 12, -8, sy + 34, 10, skin);
+    limb(ctx, sx, sy, -16 * u, sy - 34 * u, 10 * u * lw, skin);
+    limb(ctx, sx, sy + 12 * u, -8 * u, sy + 34 * u, 10 * u * lw, skin);
     return;
   }
   if (f.state === 'attack' && f.attack) {
@@ -305,57 +349,66 @@ function drawArms(ctx, f, shoulderY, hipY, crouch, flash) {
     const p = Math.min(1, a.t / a.def.startup);
     const reach = a.def.range * (0.35 + 0.65 * p);
     if (a.kind === 'heavy') {
-      limb(ctx, sx, sy, 20 + reach * 0.5, sy - 26, 12, skin);
+      limb(ctx, sx, sy, 20 * u + reach * 0.5, sy - 26 * u, 12 * u * lw, skin);
       ctx.fillStyle = glove;
       ctx.beginPath();
-      ctx.arc(22 + reach * 0.5, sy - 28, 13, 0, TAU);
+      ctx.arc(22 * u + reach * 0.5, sy - 28 * u, 13 * u, 0, TAU);
       ctx.fill();
-      limb(ctx, sx, sy + 14, 16 + reach * 0.3, sy + 18, 11, skin);
+      limb(ctx, sx, sy + 14 * u, 16 * u + reach * 0.3, sy + 18 * u, 11 * u * lw, skin);
       return;
     }
     if (a.kind === 'special') {
-      limb(ctx, sx, sy, 18 + reach * 0.55, sy - 34, 12, skin);
+      limb(ctx, sx, sy, 18 * u + reach * 0.55, sy - 34 * u, 12 * u * lw, skin);
       ctx.fillStyle = d.accent;
       ctx.beginPath();
-      ctx.arc(20 + reach * 0.55, sy - 36, 14, 0, TAU);
+      ctx.arc(20 * u + reach * 0.55, sy - 36 * u, 14 * u, 0, TAU);
       ctx.fill();
-      limb(ctx, sx, sy + 14, 14 + reach * 0.4, sy + 22, 11, skin);
+      limb(ctx, sx, sy + 14 * u, 14 * u + reach * 0.4, sy + 22 * u, 11 * u * lw, skin);
       return;
     }
-    limb(ctx, sx, sy, 16 + reach * 0.6, sy - 4, 11, skin);
+    limb(ctx, sx, sy, 16 * u + reach * 0.6, sy - 4 * u, 11 * u * lw, skin);
     ctx.fillStyle = glove;
     ctx.beginPath();
-    ctx.arc(18 + reach * 0.6, sy - 4, 11, 0, TAU);
+    ctx.arc(18 * u + reach * 0.6, sy - 4 * u, 11 * u, 0, TAU);
     ctx.fill();
-    limb(ctx, sx, sy + 14, 14, sy + 24, 10, skin);
+    limb(ctx, sx, sy + 14 * u, 14 * u, sy + 24 * u, 10 * u * lw, skin);
     return;
   }
   // Idle and walk guard: fists up, ready.
-  const guardBob = f.state === 'walk' ? Math.sin(f.walkPhase) * 3 : Math.sin(performance.now() / 500 + f.x) * 1.5;
-  limb(ctx, sx, sy, 26, sy - 6 + guardBob, 10, skin);
-  limb(ctx, sx, sy + 14, 24, sy + 16 + guardBob, 10, skin);
+  const guardBob = f.state === 'walk' ? Math.sin(f.walkPhase) * 3 * u : Math.sin(performance.now() / 500 + f.x) * 1.5 * u;
+  limb(ctx, sx, sy, 26 * u, sy - 6 * u + guardBob, 10 * u * lw, skin);
+  limb(ctx, sx, sy + 14 * u, 24 * u, sy + 16 * u + guardBob, 10 * u * lw, skin);
   ctx.fillStyle = glove;
   ctx.beginPath();
-  ctx.arc(28, sy - 6 + guardBob, 9, 0, TAU);
-  ctx.arc(26, sy + 16 + guardBob, 9, 0, TAU);
+  ctx.arc(28 * u, sy - 6 * u + guardBob, 9 * u, 0, TAU);
+  ctx.arc(26 * u, sy + 16 * u + guardBob, 9 * u, 0, TAU);
   ctx.fill();
 }
 
 /** Health bars, names, round pips, timer and special meters. */
 function drawHud(ctx, world) {
   const { a, b } = world;
-  // Health bars.
-  drawHealthBar(ctx, 40, 26, 500, 26, a.hp, a.def.color, false);
-  drawHealthBar(ctx, FIELD.width - 540, 26, 500, 26, b.hp, b.def.color, true);
+  // Portraits at the outer ends, then the health bars between them.
+  drawPortrait(ctx, a, 62, 39, 20);
+  drawPortrait(ctx, b, FIELD.width - 62, 39, 20);
+  drawHealthBar(ctx, 90, 26, 450, 26, a.hp, a.hpShown, a.def.color, false);
+  drawHealthBar(ctx, FIELD.width - 540, 26, 450, 26, b.hp, b.hpShown, b.def.color, true);
   // Names and titles.
-  text(ctx, `${a.def.name} — ${a.def.title}`, 40, 76, 18, PALETTE.text, 'left', 800);
-  text(ctx, `${b.def.name} — ${b.def.title}`, FIELD.width - 40, 76, 18, PALETTE.text, 'right', 800);
+  text(ctx, `${a.def.name} — ${a.def.title}`, 90, 76, 18, PALETTE.text, 'left', 800);
+  text(ctx, `${b.def.name} — ${b.def.title}`, FIELD.width - 90, 76, 18, PALETTE.text, 'right', 800);
+  // A CPU badge when Player 2 is computer-controlled, under the right meter.
+  if (world.cpuEnabled) {
+    ctx.fillStyle = '#ffd23e';
+    roundRect(ctx, FIELD.width - 90 - 44, 132, 44, 18, 9);
+    ctx.fill();
+    text(ctx, 'CPU', FIELD.width - 90 - 22, 145, 11, '#241631', 'center', 900);
+  }
   // Round pips.
-  drawPips(ctx, 40, 88, world.wins[0]);
-  drawPips(ctx, FIELD.width - 40, 88, world.wins[1], true);
+  drawPips(ctx, 90, 88, world.wins[0]);
+  drawPips(ctx, FIELD.width - 90, 88, world.wins[1], true);
   // Special meters, draining then refilling.
-  drawSpecialMeter(ctx, 40, 104, a, world);
-  drawSpecialMeter(ctx, FIELD.width - 40, 104, b, world, true);
+  drawSpecialMeter(ctx, 90, 104, a, world);
+  drawSpecialMeter(ctx, FIELD.width - 90, 104, b, world, true);
   // Timer, centre.
   ctx.fillStyle = PALETTE.panel;
   ctx.beginPath();
@@ -369,7 +422,38 @@ function drawHud(ctx, world) {
   text(ctx, `ROUND ${world.round}`, 640, 108, 14, PALETTE.muted, 'center', 700);
 }
 
-function drawHealthBar(ctx, x, y, w, h, hp, color, flip) {
+/** A small circular portrait: head, hair, and shoulders in fighter colours. */
+function drawPortrait(ctx, f, cx, cy, r) {
+  const d = f.def;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.clip();
+  ctx.fillStyle = d.color;
+  ctx.fillRect(cx - r, cy, r * 2, r);
+  ctx.fillStyle = d.skin;
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.15, r * 0.52, 0, TAU);
+  ctx.fill();
+  if (d.id === 'bram') {
+    ctx.fillStyle = '#2a1a10';
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.62, r * 0.22, 0, TAU);
+    ctx.fill();
+    ctx.fillRect(cx - r * 0.5, cy - r * 0.62, r, r * 0.28);
+  } else {
+    ctx.fillStyle = d.accent;
+    ctx.fillRect(cx - r * 0.55, cy - r * 0.55, r * 1.1, r * 0.26);
+  }
+  ctx.restore();
+  ctx.strokeStyle = PALETTE.barEdge;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.stroke();
+}
+
+function drawHealthBar(ctx, x, y, w, h, hp, hpShown, color, flip) {
   ctx.fillStyle = PALETTE.barBack;
   roundRect(ctx, x, y, w, h, 6);
   ctx.fill();
@@ -377,12 +461,20 @@ function drawHealthBar(ctx, x, y, w, h, hp, color, flip) {
   ctx.lineWidth = 2;
   ctx.stroke();
   const frac = Math.max(0, hp / 100);
+  const shownFrac = Math.max(0, hpShown / 100);
+  // Damage ghost: a pale bar that drains toward the real health.
+  if (shownFrac > frac) {
+    const ghostW = (w - 6) * shownFrac;
+    ctx.fillStyle = 'rgba(255, 138, 122, 0.75)';
+    const gx = flip ? x + 3 + (w - 6 - ghostW) : x + 3;
+    roundRect(ctx, gx, y + 3, ghostW, h - 6, 4);
+    ctx.fill();
+  }
   const fillW = (w - 6) * frac;
   ctx.fillStyle = hp <= 25 ? '#ff5a4e' : color;
   const fx = flip ? x + 3 + (w - 6 - fillW) : x + 3;
   roundRect(ctx, fx, y + 3, fillW, h - 6, 4);
   ctx.fill();
-  // Damage ghost: the pale bar the health drains through is the bar itself.
 }
 
 function drawPips(ctx, x, y, wins, right = false) {
@@ -429,10 +521,14 @@ function drawAnnouncement(ctx, world) {
   ctx.restore();
 }
 
-/** Title screen: the name, the two fighters, the controls, the start cue. */
+/** Title screen: the name, the two fighters, the controls, the start cue.
+ *  The fighters stand in front of everything: the controls live in one slim
+ *  bar along the floor, never over a body. */
 function drawTitle(ctx, world, t) {
   ctx.fillStyle = 'rgba(12, 8, 20, 0.55)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  // The dim would turn the sun olive: paint it bright again over the overlay.
+  drawSun(ctx);
   text(ctx, 'EMBER CLASH', 640, 150, 92, PALETTE.panelEdge, 'center', 900);
   text(ctx, 'TWO FIGHTERS · ONE ROOFTOP · FIRST TO TWO ROUNDS', 640, 196, 20, PALETTE.text, 'center', 700);
   text(ctx, `${world.a.def.name} “${world.a.def.title}”`, 330, 262, 26, world.a.def.color, 'center', 800);
@@ -441,25 +537,18 @@ function drawTitle(ctx, world, t) {
   text(ctx, 'BRAM: slow, long reach, crushing blows', 330, 292, 15, PALETTE.muted, 'center', 600);
   text(ctx, 'KITE: fast hands, quick feet, dashing strikes', 950, 292, 15, PALETTE.muted, 'center', 600);
 
-  // Controls, two columns.
-  ctx.fillStyle = PALETTE.panel;
-  roundRect(ctx, 220, 330, 380, 190, 12);
-  ctx.fill();
-  roundRect(ctx, 680, 330, 380, 190, 12);
-  ctx.fill();
-  text(ctx, 'PLAYER 1 — BRAM', 410, 366, 18, world.a.def.color, 'center', 800);
-  text(ctx, 'A / D move · W jump · S block', 410, 398, 16, PALETTE.text, 'center', 600);
-  text(ctx, 'F light · G heavy · H special', 410, 428, 16, PALETTE.text, 'center', 600);
-  text(ctx, 'PLAYER 2 — KITE', 870, 366, 18, world.b.def.color, 'center', 800);
-  text(ctx, '← / → move · ↑ jump · ↓ block', 870, 398, 16, PALETTE.text, 'center', 600);
-  text(ctx, ', light · . heavy · / special', 870, 428, 16, PALETTE.text, 'center', 600);
-  text(ctx, 'P pause · M mute · C toggle CPU for Player 2', 640, 546, 15, PALETTE.muted, 'center', 600);
-
   const pulse = 0.65 + Math.sin(t * 4) * 0.35;
   ctx.globalAlpha = pulse;
   text(ctx, world.cpuEnabled ? 'CPU OPPONENT: ON — PRESS ENTER TO FIGHT' : 'PRESS ENTER OR CLICK TO FIGHT', 640, 584, 28, PALETTE.text, 'center', 800);
   ctx.globalAlpha = 1;
-  text(ctx, 'Best of 3 rounds · 60 seconds a round', 640, 616, 15, PALETTE.muted, 'center', 600);
+
+  // Controls: one slim bar along the floor, both players plus the meta keys.
+  ctx.fillStyle = PALETTE.panel;
+  roundRect(ctx, 140, 660, 1000, 56, 10);
+  ctx.fill();
+  text(ctx, 'P1 BRAM — A/D move · W jump · S block · F light · G heavy · H special', 640, 678, 13, PALETTE.text, 'center', 600);
+  text(ctx, 'P2 KITE — ←/→ move · ↑ jump · ↓ block · , light · . heavy · / special', 640, 694, 13, PALETTE.text, 'center', 600);
+  text(ctx, 'P pause · M mute · C toggle CPU · Best of 3 rounds · 60 seconds a round', 640, 710, 12, PALETTE.muted, 'center', 600);
 }
 
 /** Pause overlay. */
@@ -474,6 +563,11 @@ function drawPaused(ctx) {
 function drawMatchEnd(ctx, world, t) {
   ctx.fillStyle = 'rgba(12, 8, 20, 0.45)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  // Confetti over the champion.
+  for (const c of world.confetti) {
+    ctx.fillStyle = c.color;
+    ctx.fillRect(c.x - c.size / 2, c.y - c.size / 2, c.size, c.size * 0.6);
+  }
   const winner = world.matchWinner === 0 ? world.a : world.b;
   text(ctx, `${winner.def.name} WINS THE MATCH!`, 640, 170, 64, winner.def.color, 'center', 900);
   text(ctx, `${world.wins[0]} — ${world.wins[1]}`, 640, 220, 30, PALETTE.text, 'center', 800);
@@ -510,8 +604,34 @@ export function createRenderer(canvas) {
         ctx.translate((Math.random() - 0.5) * world.shake, (Math.random() - 0.5) * world.shake);
       }
       drawStage(ctx, t);
+      // A special's lunge leaves fading afterimages behind the fighter.
+      for (const f of [world.a, world.b]) {
+        if (f.attack && f.attack.kind === 'special') {
+          for (let i = 1; i <= 3; i += 1) {
+            ctx.globalAlpha = 0.16 - i * 0.04;
+            ctx.fillStyle = f.def.color;
+            roundRect(ctx, f.x - f.facing * i * 30 - f.def.width / 2, f.y - f.def.height, f.def.width, f.def.height, 12);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
       drawFighter(ctx, world.a, t);
       drawFighter(ctx, world.b, t);
+      // Shockwave rings from special hits, expanding along the ground.
+      for (const w of world.shockwaves) {
+        ctx.globalAlpha = Math.max(0, w.life / w.maxLife);
+        ctx.strokeStyle = w.color;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.ellipse(w.x, FIELD.groundY, w.r, w.r * 0.22, 0, 0, TAU);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(w.x, FIELD.groundY, w.r * 0.7, w.r * 0.16, 0, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
       // Sparks.
       for (const s of world.sparks) {
         ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
@@ -521,14 +641,54 @@ export function createRenderer(canvas) {
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      // Floating damage numbers.
+      // Floating damage numbers (and combo counts, which are bigger):
+      // dark outline first, so they read on any background, even a torso.
       for (const f of world.floaters) {
         ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
-        text(ctx, f.text, f.x, f.y, 22, f.color, 'center', 900);
+        ctx.font = `900 ${f.size || 22}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(12, 8, 20, 0.9)';
+        ctx.strokeText(f.text, f.x, f.y);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
       }
       ctx.globalAlpha = 1;
-      if (screen !== SCREEN_TITLE) drawHud(ctx, world);
+      // Name labels over each fighter's head while fighting.
+      if (screen === SCREEN_PLAY && world.phase !== PHASE_TITLE) {
+        for (const f of [world.a, world.b]) {
+          if (f.state === 'ko') continue;
+          ctx.font = `800 13px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(12, 8, 20, 0.85)';
+          ctx.strokeText(f.def.name, f.x, f.y - f.def.height - 12);
+          ctx.fillStyle = f.def.color;
+          ctx.fillText(f.def.name, f.x, f.y - f.def.height - 12);
+        }
+      }
+      // The HUD stays off the winner screen, so a frozen timer never shows.
+      if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) drawHud(ctx, world);
       if (screen !== SCREEN_OVER) drawAnnouncement(ctx, world);
+      // A special's banner, big and centre, while it is up.
+      if (world.specialBanner && world.specialBanner.t < 1.0) {
+        const b = world.specialBanner;
+        const age = b.t;
+        const scale = age < 0.1 ? 0.6 + (age / 0.1) * 0.4 : 1;
+        const alpha = age > 0.7 ? Math.max(0, 1 - (age - 0.7) / 0.3) : 1;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(640, 250);
+        ctx.scale(scale, scale);
+        ctx.font = `900 64px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = 'rgba(12, 8, 20, 0.85)';
+        ctx.strokeText(b.text, 0, 0);
+        ctx.fillStyle = b.color;
+        ctx.fillText(b.text, 0, 0);
+        ctx.restore();
+      }
       if (screen === SCREEN_TITLE) drawTitle(ctx, world, t);
       if (screen === SCREEN_PAUSED) drawPaused(ctx);
       if (screen === SCREEN_OVER) drawMatchEnd(ctx, world, t);

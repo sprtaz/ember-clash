@@ -126,3 +126,67 @@ export function playKo() {
 export function playClick() {
   tone(660, 660, 0.05, 0.15, 'square');
 }
+
+/** The FIGHT! sting: a rising slash under the round bell. */
+export function playFightSting() {
+  tone(220, 880, 0.25, 0.25, 'sawtooth');
+  thump(0.22, 900, 0.35, 'bandpass');
+}
+
+// ---- Music: a small driving loop, bass plus hats, kept quiet. ----
+
+let musicGain = null;
+let musicTimer = null;
+let musicStep = 0;
+let musicNextTime = 0;
+
+/** 16 eighth-notes at 132 BPM: a moody A-minor bass line. */
+const BASS_LINE = [55, 0, 55, 0, 65.41, 0, 55, 0, 49, 0, 49, 0, 82.41, 0, 73.42, 65.41];
+const STEP_SECONDS = 60 / 132 / 2;
+
+function scheduleMusicStep(step, when) {
+  const bass = BASS_LINE[step % BASS_LINE.length];
+  if (bass > 0) {
+    const osc = context.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = bass;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.5, when);
+    gain.gain.exponentialRampToValueAtTime(0.001, when + STEP_SECONDS * 0.95);
+    osc.connect(gain).connect(musicGain);
+    osc.start(when);
+    osc.stop(when + STEP_SECONDS);
+  }
+  // Hat on the off-beats: a short burst of high noise.
+  if (step % 2 === 1) {
+    const source = context.createBufferSource();
+    source.buffer = noiseBuffer(0.05);
+    const filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 6000;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.16, when);
+    gain.gain.exponentialRampToValueAtTime(0.001, when + 0.04);
+    source.connect(filter).connect(gain).connect(musicGain);
+    source.start(when);
+    source.stop(when + 0.05);
+  }
+}
+
+/** Start the loop (called on the first user gesture, with the SFX). */
+export function startMusic() {
+  if (!context || musicTimer) return;
+  musicGain = context.createGain();
+  musicGain.gain.value = 0.14;
+  musicGain.connect(master);
+  musicStep = 0;
+  musicNextTime = context.currentTime + 0.05;
+  musicTimer = setInterval(() => {
+    if (!context) return;
+    while (musicNextTime < context.currentTime + 0.35) {
+      scheduleMusicStep(musicStep, musicNextTime);
+      musicNextTime += STEP_SECONDS;
+      musicStep += 1;
+    }
+  }, 100);
+}

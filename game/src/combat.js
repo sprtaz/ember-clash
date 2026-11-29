@@ -6,7 +6,7 @@ import { BLOCK_CHIP, FIELD, HITSTOP_HEAVY, HITSTOP_LIGHT, HITSTOP_SPECIAL, SHAKE
 import { playBlock, playHeavyHit, playLightHit, playSpecialHit } from './audio.js';
 
 /** A hit spark: a burst of embers at the point of contact. */
-export function spawnSparks(list, x, y, power, color) {
+export function spawnSparks(list, x, y, power, color, sizeScale = 1) {
   for (let i = 0; i < power; i += 1) {
     const angle = Math.random() * Math.PI * 2;
     const speed = 120 + Math.random() * 320;
@@ -16,15 +16,20 @@ export function spawnSparks(list, x, y, power, color) {
       vy: Math.sin(angle) * speed - 80,
       life: 0.25 + Math.random() * 0.3,
       maxLife: 0.55,
-      size: 2 + Math.random() * 4,
+      size: (3 + Math.random() * 5) * sizeScale,
       color: i % 3 === 0 ? '#fff6e8' : color,
     });
   }
 }
 
 /** A floating damage number that drifts up and fades. */
-export function spawnDamageNumber(list, x, y, text, color) {
-  list.push({ x, y, text, color, life: 0.8, maxLife: 0.8 });
+export function spawnDamageNumber(list, x, y, text, color, size = 22) {
+  list.push({ x, y, text, color, life: 0.8, maxLife: 0.8, size });
+}
+
+/** A shockwave ring from a special hit, expanding along the ground. */
+export function spawnShockwave(list, x, color) {
+  list.push({ x, r: 12, maxR: 280, life: 0.5, maxLife: 0.5, color });
 }
 
 /** The hurtbox: the fighter's body, a little narrower than its sprite. */
@@ -54,7 +59,7 @@ function overlaps(a, b) {
 export function resolveCombat(world) {
   const { a, b } = world;
   const hits = [];
-  for (const [attacker, defender] of [[a, b], [b, a]]) {
+  for (const [attacker, defender, index] of [[a, b, 0], [b, a, 1]]) {
     const atk = attacker.attack;
     if (!atk || atk.hasHit) continue;
     if (atk.t < atk.def.startup || atk.t > atk.def.startup + atk.def.active) continue;
@@ -66,6 +71,10 @@ export function resolveCombat(world) {
     const contactX = defender.x - defender.facing * defender.def.width * 0.3;
     const contactY = defender.y - defender.def.height * 0.62;
     if (blocked) {
+      // A block breaks the attacker's combo.
+      world.combo.count = 0;
+      world.combo.attacker = null;
+      world.combo.timer = 0;
       defender.blockStun = 0.22;
       defender.vx = attacker.facing * atk.def.push * 0.4;
       defender.x += defender.vx * 0.05;
@@ -74,6 +83,11 @@ export function resolveCombat(world) {
       playBlock();
       hits.push({ kind: 'block', attacker, defender });
     } else {
+      // Combo: consecutive unblocked hits by the same fighter within 1.2 s.
+      if (world.combo.attacker === index && world.combo.timer > 0) world.combo.count += 1;
+      else world.combo.count = 1;
+      world.combo.attacker = index;
+      world.combo.timer = 1.2;
       defender.hitStun = atk.kind === 'light' ? 0.22 : atk.kind === 'heavy' ? 0.34 : 0.42;
       defender.state = 'hit';
       defender.stateT = 0;
@@ -81,8 +95,11 @@ export function resolveCombat(world) {
       defender.flash = 5;
       defender.vx = attacker.facing * atk.def.push;
       defender.x += defender.vx * 0.06;
-      spawnSparks(world.sparks, contactX, contactY, atk.kind === 'light' ? 10 : atk.kind === 'heavy' ? 18 : 26, '#ffe066');
+      spawnSparks(world.sparks, contactX, contactY, atk.kind === 'light' ? 10 : atk.kind === 'heavy' ? 18 : 34, '#ffe066', atk.kind === 'special' ? 1.6 : atk.kind === 'heavy' ? 1.2 : 1);
       spawnDamageNumber(world.floaters, contactX, contactY - 34, `-${damage}`, atk.kind === 'special' ? '#ff9a3c' : '#fff6e8');
+      if (world.combo.count >= 2) {
+        spawnDamageNumber(world.floaters, contactX, contactY - 78, `${world.combo.count} HITS!`, attacker.def.accent, 30);
+      }
       if (atk.kind === 'light') {
         world.hitstop = Math.max(world.hitstop, HITSTOP_LIGHT);
         playLightHit();
@@ -94,6 +111,14 @@ export function resolveCombat(world) {
         world.hitstop = Math.max(world.hitstop, HITSTOP_SPECIAL);
         world.shake = Math.max(world.shake, SHAKE_SPECIAL);
         playSpecialHit();
+        // A special is a moment: a banner, a shockwave ring, embers on the ground.
+        world.specialBanner = {
+          text: attacker.def.id === 'bram' ? 'ANVIL SMASH!' : 'GALE DASH!',
+          color: attacker.def.color,
+          t: 0,
+        };
+        spawnShockwave(world.shockwaves, contactX, attacker.def.color);
+        spawnSparks(world.sparks, contactX, FIELD.groundY - 8, 14, attacker.def.accent, 1.4);
       }
       hits.push({ kind: atk.kind, attacker, defender, damage });
     }

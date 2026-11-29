@@ -8,7 +8,7 @@
 import { STEP } from './config.js';
 import { PHASE_FIGHT, PHASE_INTRO, PHASE_MATCH_END, PHASE_ROUND_END, PHASE_TITLE, beginMatch, createWorld, resetMatch, stepWorld } from './game.js';
 import { createInput } from './input.js';
-import { ensureAudio, playClick, toggleMute } from './audio.js';
+import { ensureAudio, playClick, startMusic, toggleMute } from './audio.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
 
@@ -54,6 +54,8 @@ function runGame() {
   function startMatch() {
     ensureAudio();
     playClick();
+    startMusic();
+    window.__musicStarted = true; // test hook: the loop was asked to start
     resetMatch(world);
     beginMatch(world);
     screen = SCREEN_PLAY;

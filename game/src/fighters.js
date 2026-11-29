@@ -13,6 +13,7 @@ export function createFighter(def, x, facing) {
     vy: 0,
     facing, // 1 faces right, -1 faces left
     hp: 100,
+    hpShown: 100, // the health bar's trailing ghost drains toward hp
     state: 'idle',
     stateT: 0,
     attack: null, // { kind, t, def, hasHit } while swinging
@@ -36,6 +37,7 @@ export function resetFighter(f, x, facing) {
   f.vy = 0;
   f.facing = facing;
   f.hp = 100;
+  f.hpShown = 100;
   f.state = 'intro';
   f.stateT = 0;
   f.attack = null;
@@ -58,6 +60,16 @@ export function specialCooldownLeft(f, now) {
 export function startAttack(f, kind, now) {
   if (f.state === 'ko' || f.state === 'win') return false;
   if (f.attack || f.hitStun > 0 || f.blockStun > 0) {
+    // Cancel: a light swing can chain straight into a heavy once its fist
+    // is out, so light-light-heavy is a real string instead of a whiff.
+    if (f.attack && f.attack.kind === 'light' && kind === 'heavy' && f.attack.t >= f.attack.def.startup) {
+      const def = f.def[kind];
+      f.attack = { kind, t: 0, def, hasHit: false };
+      f.state = 'attack';
+      f.stateT = 0;
+      f.vx = 0;
+      return true;
+    }
     if (f.attack && f.attack.t > f.attack.def.startup + f.attack.def.active) f.attackBuffer = kind;
     return false;
   }
