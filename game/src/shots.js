@@ -52,8 +52,10 @@ export function stageShot(name, world) {
     world.announceT = 99;
     world.sparks.length = 0;
     world.floaters.length = 0;
-    world.a.x = 600;
-    world.b.x = 710;
+    // The fighters stand a step apart now, so the clash reads as a clean
+    // trade instead of a clinch (heads ~140 px apart, not ~70).
+    world.a.x = 580;
+    world.b.x = 730;
     world.a.facing = 1;
     world.b.facing = -1;
     world.a.attack = { kind: 'heavy', t: 0.19, def: world.a.def.heavy, hasHit: true };
@@ -73,10 +75,17 @@ export function stageShot(name, world) {
     world.combo = { count: 2, attacker: 0, timer: 1.2 };
     const cx = 655;
     const cy = 512;
-    spawnSparks(world.sparks, cx, cy, 36, '#ffe066', 1.8);
-    spawnSparks(world.sparks, cx, cy + 20, 12, '#ff9a3c', 1.5);
-    spawnDamageNumber(world.floaters, cx, cy - 42, '-12', '#fff6e8', 40);
-    spawnDamageNumber(world.floaters, cx, cy - 116, '2 HITS!', world.a.def.accent, 32);
+    // Spread the burst: five sub-bursts around the contact point, so the
+    // sparks read as an explosion instead of one clump in one spot.
+    spawnSparks(world.sparks, cx, cy, 10, '#ffe066', 1.8);
+    spawnSparks(world.sparks, cx - 38, cy - 18, 8, '#ffe066', 1.8);
+    spawnSparks(world.sparks, cx + 38, cy - 22, 8, '#ff9a3c', 1.5);
+    spawnSparks(world.sparks, cx - 22, cy + 24, 6, '#ffe066', 1.8);
+    spawnSparks(world.sparks, cx + 26, cy + 26, 6, '#ff9a3c', 1.5);
+    // "-12" sits left of Bram's face, clear of both heads; "2 HITS!" sits
+    // in the sky gap below the sun, clear of the sun and the heads.
+    spawnDamageNumber(world.floaters, cx - 150, cy - 55, '-12', '#fff6e8', 40);
+    spawnDamageNumber(world.floaters, cx, cy - 92, '2 HITS!', world.a.def.accent, 28);
     return { screen: SCREEN_PLAY };
   }
   if (name === 'special') {
@@ -91,6 +100,8 @@ export function stageShot(name, world) {
       if (world.hitstop > 0 && frame > 150) break;
     }
     // Keep the lunge close to Bram: Kite on the left, dashing right into him.
+    // Shift the pair right so the frame is not left-heavy: Bram at centre.
+    world.a.x += 150;
     world.b.x = world.a.x - 120;
     world.b.facing = 1;
     world.a.facing = -1;
@@ -117,6 +128,11 @@ export function stageShot(name, world) {
     const contactY = 512;
     world.specialBanner = { text: 'GALE DASH!', color: world.b.def.color, t: 0.15 };
     spawnShockwave(world.shockwaves, contactX, world.b.def.color);
+    // A still frame never steps the world, so a fresh ring would stay a
+    // 12 px dot: freeze it mid-expansion, where it is actually visible.
+    const ring = world.shockwaves[world.shockwaves.length - 1];
+    ring.r = 140;
+    ring.life = ring.maxLife;
     spawnSparks(world.sparks, contactX, contactY, 30, '#ffe066', 1.6);
     spawnSparks(world.sparks, contactX, contactY + 20, 12, '#2fd8c8', 1.5);
     // The number floats above the fighters' heads, against the sky.

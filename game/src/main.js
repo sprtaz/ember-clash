@@ -69,9 +69,20 @@ function runGame() {
       announce(muted ? 'Muted.' : 'Sound on.');
     }
     if (snap.cpu && screen === SCREEN_TITLE) {
-      world.cpuEnabled = !world.cpuEnabled;
+      // C cycles the CPU opponent: OFF -> EASY -> NORMAL -> HARD -> OFF.
+      if (!world.cpuEnabled) {
+        world.cpuEnabled = true;
+        world.cpuDifficulty = 0;
+      } else if (world.cpuDifficulty < 2) {
+        world.cpuDifficulty += 1;
+      } else {
+        world.cpuEnabled = false;
+      }
+      world.cpu.difficulty = world.cpuDifficulty;
       playClick();
-      announce(world.cpuEnabled ? 'CPU opponent on for Player 2.' : 'CPU opponent off. Two players.');
+      announce(world.cpuEnabled
+        ? `CPU opponent: ${['EASY', 'NORMAL', 'HARD'][world.cpuDifficulty]}.`
+        : 'CPU opponent off. Two players.');
     }
     if (snap.confirm && screen === SCREEN_TITLE) startMatch();
     else if ((snap.confirm || snap.rematch) && screen === SCREEN_OVER) startMatch();
@@ -106,7 +117,7 @@ function runGame() {
     if (document.hidden && screen === SCREEN_PLAY && world.phase === PHASE_FIGHT) paused = true;
   });
 
-  announce('Ember Clash. Press Enter or click to fight. P pauses, M mutes, C toggles the CPU opponent.');
+  announce('Ember Clash. Press Enter or click to fight. P pauses, M mutes, C cycles CPU difficulty.');
   requestAnimationFrame(frame);
 }
 

@@ -3,10 +3,10 @@
 // wins, the hitstop freeze and the screen shake; the fighters own their bodies.
 
 import { BRAM, FIELD, KITE, ROUNDS_TO_WIN, ROUND_TIME, START_GAP, STEP } from './config.js';
-import { createFighter, resetFighter, specialCooldownLeft, startAttack, updateFighter } from './fighters.js';
+import { createFighter, isBusy, resetFighter, specialCooldownLeft, startAttack, updateFighter } from './fighters.js';
 import { resolveCombat, separateFighters } from './combat.js';
 import { createCpu, cpuInput } from './cpu.js';
-import { playBell, playFightSting, playJump, playKo, playSwing } from './audio.js';
+import { playBell, playFightSting, playJump, playKo, playSwing, playTaunt } from './audio.js';
 
 /** Phases the match moves through, in order. */
 export const PHASE_TITLE = 'title';
@@ -40,6 +40,9 @@ export function createWorld() {
     announceT: 0,
     cpu: createCpu(),
     cpuEnabled: false,
+    cpuDifficulty: 1, // 0 EASY, 1 NORMAL, 2 HARD
+    koZoom: 1, // a KO zooms the camera in on the winner for a beat
+    koSlowT: 0, // seconds since the KO, while the round end plays in slow motion
     lastRoundWinner: null,
     matchWinner: null,
     timeout: false,
@@ -50,6 +53,8 @@ export function createWorld() {
 export function resetMatch(world) {
   const fresh = createWorld();
   fresh.cpuEnabled = world.cpuEnabled;
+  fresh.cpuDifficulty = world.cpuDifficulty;
+  fresh.cpu.difficulty = world.cpuDifficulty;
   Object.assign(world, fresh);
 }
 
@@ -69,6 +74,8 @@ function startRound(world) {
   world.combo.attacker = null;
   world.combo.timer = 0;
   world.roundDrawn = false;
+  world.koZoom = 1;
+  world.koSlowT = 0;
   world.timeout = false;
   world.phase = PHASE_INTRO;
   world.phaseT = 0;
@@ -100,6 +107,10 @@ function endRound(world, winnerIndex) {
   loser.stateT = 0;
   loser.koT = 0;
   loser.attack = null;
+  // A KO is a moment: the camera zooms in on the winner while the round
+  // end plays in slow motion for a beat.
+  world.koZoom = 1.12;
+  world.koSlowT = 0;
   if (world.wins[winnerIndex] >= ROUNDS_TO_WIN) {
     world.matchWinner = winnerIndex;
     world.phase = PHASE_MATCH_END;
@@ -117,6 +128,16 @@ function endRound(world, winnerIndex) {
 function faceEachOther(world) {
   world.a.facing = world.b.x >= world.a.x ? 1 : -1;
   world.b.facing = world.a.x >= world.b.x ? 1 : -1;
+}
+
+/** Start a taunt if the fighter is free: a pose, no reward, no damage. */
+function tryTaunt(f) {
+  if (isBusy(f) || f.state === 'taunt' || f.state === 'ko' || f.state === 'win') return;
+  f.state = 'taunt';
+  f.stateT = 0;
+  f.tauntT = 0.8;
+  f.vx = 0;
+  playTaunt();
 }
 
 /** Advance the world one fixed step from a frame's input snapshot. */
@@ -203,6 +224,7 @@ export function stepWorld(world, snap, dt) {
       world.timer -= dt;
 
       const inputA = snap.p1;
+      world.cpu.difficulty = world.cpuDifficulty;
       const inputB = world.cpuEnabled ? cpuInput(world.cpu, world.b, world.a, world.time, dt) : snap.p2;
 
       // Attacks fire on the press; a whiff still makes a sound.
@@ -214,6 +236,9 @@ export function stepWorld(world, snap, dt) {
       if (inputB.pressedSpecial && startAttack(world.b, 'special', world.time)) playSwing();
       if (inputA.pressedJump && !world.a.airborne) playJump();
       if (inputB.pressedJump && !world.b.airborne) playJump();
+      // Taunts are cosmetic only: a pose and a "!", no reward, no damage.
+      if (inputA.pressedTaunt) tryTaunt(world.a);
+      if (inputB.pressedTaunt) tryTaunt(world.b);
 
       faceEachOther(world);
       updateFighter(world.a, inputA, dt, world.time);
@@ -235,9 +260,13 @@ export function stepWorld(world, snap, dt) {
       break;
     }
     case PHASE_ROUND_END: {
-      world.phaseT += dt;
-      world.a.koT += dt;
-      world.b.koT += dt;
+      // The first beat after a KO plays in slow motion, then eases back.
+      const sdt = world.koSlowT < 0.9 ? dt * 0.35 : dt;
+      world.koSlowT += dt;
+      if (world.koSlowT >= 0.9 && world.koZoom > 1) world.koZoom = Math.max(1, world.koZoom - dt * 0.4);
+      world.phaseT += sdt;
+      world.a.koT += sdt;
+      world.b.koT += sdt;
       if (world.phaseT >= 2.4) {
         // A drawn round replays at the same round number.
         if (!world.roundDrawn) world.round += 1;
@@ -246,7 +275,11 @@ export function stepWorld(world, snap, dt) {
       break;
     }
     case PHASE_MATCH_END: {
-      world.phaseT += dt;
+      // Same slow-motion beat for the match-winning KO.
+      const sdt = world.koSlowT < 0.9 ? dt * 0.35 : dt;
+      world.koSlowT += dt;
+      if (world.koSlowT >= 0.9 && world.koZoom > 1) world.koZoom = Math.max(1, world.koZoom - dt * 0.4);
+      world.phaseT += sdt;
       const winner = world.matchWinner === 0 ? world.a : world.b;
       winner.state = 'win';
       // Rain confetti over the champion for the first couple of seconds.
@@ -275,6 +308,7 @@ export function blankInput() {
     left: false, right: false, jump: false, block: false,
     light: false, heavy: false, special: false,
     pressedLight: false, pressedHeavy: false, pressedSpecial: false, pressedJump: false,
+    pressedDash: 0, pressedDashKey: false, pressedTaunt: false,
   };
 }
 

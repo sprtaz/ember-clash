@@ -133,6 +133,12 @@ export function playFightSting() {
   thump(0.22, 900, 0.35, 'bandpass');
 }
 
+/** A taunt: a cheeky two-note chirp, nothing more. */
+export function playTaunt() {
+  tone(660, 880, 0.09, 0.18, 'square');
+  setTimeout(() => tone(880, 660, 0.09, 0.15, 'square'), 90);
+}
+
 // ---- Music: a small driving loop, bass plus hats, kept quiet. ----
 
 let musicGain = null;

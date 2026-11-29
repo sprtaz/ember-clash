@@ -4,6 +4,7 @@
 
 import { FIELD, PALETTE, FONT } from './config.js';
 import { PHASE_FIGHT, PHASE_INTRO, PHASE_MATCH_END, PHASE_ROUND_END, PHASE_TITLE, specialLeft } from './game.js';
+import { CPU_LEVELS } from './cpu.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -168,18 +169,25 @@ export function drawFighter(ctx, f, t) {
     ctx.restore();
     ctx.save();
     ctx.translate(f.x, FIELD.groundY + 8);
-    ctx.rotate(dir * 0.12);
+    ctx.rotate(dir * 0.25);
     ctx.fillStyle = d.dark;
     roundRect(ctx, -d.width / 2 - 6, -26 * u, d.width + 12, 26 * u, 10 * u);
     ctx.fill();
-    // A bent knee, so the body is a fallen fighter, not a capsule.
-    ctx.fillStyle = d.dark;
+    // A bent knee in the fighter's own colour, so the body is a fallen
+    // fighter with a folded leg, not a capsule.
+    ctx.fillStyle = d.color;
     ctx.save();
     ctx.translate(-d.width / 4, -26 * u);
     ctx.rotate(-0.7);
     roundRect(ctx, -6 * u, -22 * u, 12 * u, 24 * u, 5 * u);
     ctx.fill();
     ctx.restore();
+    // One arm flung up, clearly bent and clearly not part of the body.
+    limb(ctx, d.width / 4, -22 * u, d.width / 4 + dir * 16 * u, -52 * u, 9 * u, d.skin);
+    ctx.fillStyle = d.dark;
+    ctx.beginPath();
+    ctx.arc(d.width / 4 + dir * 16 * u, -54 * u, 8 * u, 0, TAU);
+    ctx.fill();
     ctx.fillStyle = d.skin;
     ctx.beginPath();
     ctx.arc(dir * (d.width / 2 + 10), -18 * u, 13 * u, 0, TAU);
@@ -192,18 +200,18 @@ export function drawFighter(ctx, f, t) {
     ctx.moveTo(dir * (d.width / 2 + 16), -22 * u);
     ctx.lineTo(dir * (d.width / 2 + 4), -14 * u);
     ctx.stroke();
-    // Dizzy stars above the head.
-    ctx.strokeStyle = d.accent;
-    ctx.lineWidth = 2.5 * u;
-    const starY = -44 * u;
-    for (const sx of [-14, 2, 16]) {
+    // Dizzy stars above the head: bigger, and always yellow.
+    ctx.strokeStyle = '#ffd23e';
+    ctx.lineWidth = 3 * u;
+    const starY = -48 * u;
+    for (const sx of [-16, 2, 18]) {
       const x = dir * (d.width / 2 + 10) + sx * u;
-      const y = starY + (sx % 2 === 0 ? 0 : -6 * u);
+      const y = starY + (sx % 2 === 0 ? 0 : -7 * u);
       ctx.beginPath();
-      ctx.moveTo(x - 5 * u, y);
-      ctx.lineTo(x + 5 * u, y);
-      ctx.moveTo(x, y - 5 * u);
-      ctx.lineTo(x, y + 5 * u);
+      ctx.moveTo(x - 7 * u, y);
+      ctx.lineTo(x + 7 * u, y);
+      ctx.moveTo(x, y - 7 * u);
+      ctx.lineTo(x, y + 7 * u);
       ctx.stroke();
     }
     ctx.restore();
@@ -299,6 +307,8 @@ function poseLean(f) {
     case 'block': return -0.06;
     case 'walk': return 0.10;
     case 'jump': return 0.14;
+    case 'dash': return 0.18;
+    case 'taunt': return -0.06;
     case 'win': return -0.08;
     default: return 0.04;
   }
@@ -321,6 +331,16 @@ function drawArms(ctx, f, shoulderY, hipY, crouch, flash, u) {
     ctx.arc(26 * u, sy - 56 * u, 9 * u, 0, TAU);
     ctx.fill();
     limb(ctx, sx, sy, 22 * u, sy + 26 * u, 10 * u * lw, skin);
+    return;
+  }
+  if (f.state === 'taunt') {
+    // One arm raised, waving; the other hand on the hip. Pure mockery.
+    limb(ctx, sx, sy, 30 * u, sy - 48 * u, 10 * u * lw, skin);
+    ctx.fillStyle = glove;
+    ctx.beginPath();
+    ctx.arc(30 * u, sy - 52 * u, 9 * u, 0, TAU);
+    ctx.fill();
+    limb(ctx, sx, sy + 14 * u, 26 * u, sy + 30 * u, 10 * u * lw, skin);
     return;
   }
   if (f.state === 'block') {
@@ -398,10 +418,27 @@ function drawHud(ctx, world) {
   text(ctx, `${b.def.name} — ${b.def.title}`, FIELD.width - 90, 76, 18, PALETTE.text, 'right', 800);
   // A CPU badge when Player 2 is computer-controlled, under the right meter.
   if (world.cpuEnabled) {
+    const levelName = CPU_LEVELS[world.cpuDifficulty ?? 1].name;
+    const label = `CPU: ${levelName}`;
     ctx.fillStyle = '#ffd23e';
-    roundRect(ctx, FIELD.width - 90 - 44, 132, 44, 18, 9);
+    roundRect(ctx, FIELD.width - 90 - 96, 132, 96, 18, 9);
     ctx.fill();
-    text(ctx, 'CPU', FIELD.width - 90 - 22, 145, 11, '#241631', 'center', 900);
+    text(ctx, label, FIELD.width - 90 - 48, 145, 11, '#241631', 'center', 900);
+  }
+  // Combo counter, parked beside the attacker's health bar while the combo
+  // is alive — the floater fades in 0.8 s, this one stays for the whole string.
+  if (world.combo.count >= 2 && world.combo.timer > 0) {
+    const attacker = world.combo.attacker === 0 ? a : b;
+    const comboText = `x${world.combo.count}`;
+    ctx.font = `900 20px ${FONT}`;
+    ctx.textAlign = world.combo.attacker === 0 ? 'left' : 'right';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(12, 8, 20, 0.9)';
+    const cx = world.combo.attacker === 0 ? 552 : FIELD.width - 552;
+    ctx.strokeText(comboText, cx, 48);
+    ctx.fillStyle = attacker.def.accent;
+    ctx.fillText(comboText, cx, 48);
+    world.__comboBadgeDrawn = true; // test hook: the badge was painted
   }
   // Round pips.
   drawPips(ctx, 90, 88, world.wins[0]);
@@ -539,16 +576,16 @@ function drawTitle(ctx, world, t) {
 
   const pulse = 0.65 + Math.sin(t * 4) * 0.35;
   ctx.globalAlpha = pulse;
-  text(ctx, world.cpuEnabled ? 'CPU OPPONENT: ON — PRESS ENTER TO FIGHT' : 'PRESS ENTER OR CLICK TO FIGHT', 640, 584, 28, PALETTE.text, 'center', 800);
+  text(ctx, world.cpuEnabled ? `CPU OPPONENT: ${CPU_LEVELS[world.cpuDifficulty ?? 1].name} — PRESS ENTER TO FIGHT` : 'PRESS ENTER OR CLICK TO FIGHT', 640, 584, 28, PALETTE.text, 'center', 800);
   ctx.globalAlpha = 1;
 
   // Controls: one slim bar along the floor, both players plus the meta keys.
   ctx.fillStyle = PALETTE.panel;
   roundRect(ctx, 140, 660, 1000, 56, 10);
   ctx.fill();
-  text(ctx, 'P1 BRAM — A/D move · W jump · S block · F light · G heavy · H special', 640, 678, 13, PALETTE.text, 'center', 600);
-  text(ctx, 'P2 KITE — ←/→ move · ↑ jump · ↓ block · , light · . heavy · / special', 640, 694, 13, PALETTE.text, 'center', 600);
-  text(ctx, 'P pause · M mute · C toggle CPU · Best of 3 rounds · 60 seconds a round', 640, 710, 12, PALETTE.muted, 'center', 600);
+  text(ctx, 'P1 BRAM — A/D move · W jump · S block · F light · G heavy · H special · T taunt', 640, 678, 13, PALETTE.text, 'center', 600);
+  text(ctx, 'P2 KITE — ←/→ move · ↑ jump · ↓ block · , light · . heavy · / special · L taunt', 640, 694, 13, PALETTE.text, 'center', 600);
+  text(ctx, 'P pause · M mute · C cycle CPU difficulty · Dash: double-tap a direction or Shift · Best of 3 rounds · 60 seconds a round', 640, 710, 12, PALETTE.muted, 'center', 600);
 }
 
 /** Pause overlay. */
@@ -563,6 +600,8 @@ function drawPaused(ctx) {
 function drawMatchEnd(ctx, world, t) {
   ctx.fillStyle = 'rgba(12, 8, 20, 0.45)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  // The dim would turn the sun olive: paint it bright again over the overlay.
+  drawSun(ctx);
   // Confetti over the champion.
   for (const c of world.confetti) {
     ctx.fillStyle = c.color;
@@ -603,12 +642,25 @@ export function createRenderer(canvas) {
       if (world.shake > 0) {
         ctx.translate((Math.random() - 0.5) * world.shake, (Math.random() - 0.5) * world.shake);
       }
+      // The world zooms in on the winner for a beat after a KO; the HUD
+      // stays put, so the zoom wraps only the stage and the fighters.
+      ctx.save();
+      if (world.koZoom > 1) {
+        const koWinner = world.matchWinner !== null
+          ? (world.matchWinner === 0 ? world.a : world.b)
+          : (world.lastRoundWinner !== null ? (world.lastRoundWinner === 0 ? world.a : world.b) : null);
+        if (koWinner) {
+          ctx.translate(640, 360);
+          ctx.scale(world.koZoom, world.koZoom);
+          ctx.translate(-koWinner.x, -(koWinner.y - 100));
+        }
+      }
       drawStage(ctx, t);
       // A special's lunge leaves fading afterimages behind the fighter.
       for (const f of [world.a, world.b]) {
         if (f.attack && f.attack.kind === 'special') {
           for (let i = 1; i <= 3; i += 1) {
-            ctx.globalAlpha = 0.16 - i * 0.04;
+            ctx.globalAlpha = 0.34 - i * 0.08;
             ctx.fillStyle = f.def.color;
             roundRect(ctx, f.x - f.facing * i * 30 - f.def.width / 2, f.y - f.def.height, f.def.width, f.def.height, 12);
             ctx.fill();
@@ -616,6 +668,16 @@ export function createRenderer(canvas) {
           ctx.globalAlpha = 1;
         }
       }
+      // A dash leaves its own fading afterimages.
+      for (const f of [world.a, world.b]) {
+        for (const g of f.ghosts) {
+          ctx.globalAlpha = Math.max(0, (g.life / g.maxLife) * 0.25);
+          ctx.fillStyle = f.def.color;
+          roundRect(ctx, g.x - f.def.width / 2, g.y - f.def.height, f.def.width, f.def.height, 12);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
       drawFighter(ctx, world.a, t);
       drawFighter(ctx, world.b, t);
       // Shockwave rings from special hits, expanding along the ground.
@@ -665,8 +727,17 @@ export function createRenderer(canvas) {
           ctx.strokeText(f.def.name, f.x, f.y - f.def.height - 12);
           ctx.fillStyle = f.def.color;
           ctx.fillText(f.def.name, f.x, f.y - f.def.height - 12);
+          // A taunt gets a big "!" over the mocker's head.
+          if (f.state === 'taunt') {
+            ctx.font = `900 30px ${FONT}`;
+            ctx.lineWidth = 6;
+            ctx.strokeText('!', f.x, f.y - f.def.height - 34);
+            ctx.fillStyle = f.def.accent;
+            ctx.fillText('!', f.x, f.y - f.def.height - 34);
+          }
         }
       }
+      ctx.restore(); // end of the KO zoom: the HUD below is never zoomed.
       // The HUD stays off the winner screen, so a frozen timer never shows.
       if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) drawHud(ctx, world);
       if (screen !== SCREEN_OVER) drawAnnouncement(ctx, world);

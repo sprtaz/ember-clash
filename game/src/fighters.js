@@ -1,9 +1,9 @@
 // EMBER CLASH — one fighter: its body, its pose, and how it moves.
 // Combat resolution (who hits whom, for how much) lives in combat.js.
 
-import { FIELD } from './config.js';
+import { DASH_COOLDOWN, DASH_SPEED, DASH_TIME, FIELD } from './config.js';
 
-/** A fighter's pose: idle, walk, jump, attack, block, hit, ko, win, intro. */
+/** A fighter's pose: idle, walk, jump, attack, block, hit, ko, win, intro, dash, taunt. */
 export function createFighter(def, x, facing) {
   return {
     def,
@@ -26,6 +26,12 @@ export function createFighter(def, x, facing) {
     walkPhase: 0,
     flash: 0, // frames of white hit-flash left
     koT: 0,
+    dashT: 0, // seconds of dash burst left
+    dashDir: 0, // -1 / +1 while dashing
+    dashReadyAt: 0, // match time when the next dash is allowed
+    dashGhostT: 0, // time since the last dash afterimage was dropped
+    ghosts: [], // fading afterimages left behind by a dash
+    tauntT: 0, // seconds of taunt pose left
   };
 }
 
@@ -49,6 +55,12 @@ export function resetFighter(f, x, facing) {
   f.airborne = false;
   f.flash = 0;
   f.koT = 0;
+  f.dashT = 0;
+  f.dashDir = 0;
+  f.dashReadyAt = 0;
+  f.dashGhostT = 0;
+  f.ghosts.length = 0;
+  f.tauntT = 0;
 }
 
 /** Seconds left before the special can be used again (0 = ready). */
@@ -58,7 +70,8 @@ export function specialCooldownLeft(f, now) {
 
 /** Begin a swing; returns false when the fighter cannot attack right now. */
 export function startAttack(f, kind, now) {
-  if (f.state === 'ko' || f.state === 'win') return false;
+  if (f.state === 'ko' || f.state === 'win' || f.state === 'taunt') return false;
+  if (f.dashT > 0) return false; // no swinging mid-dash
   if (f.attack || f.hitStun > 0 || f.blockStun > 0) {
     // Cancel: a light swing can chain straight into a heavy once its fist
     // is out, so light-light-heavy is a real string instead of a whiff.
@@ -87,15 +100,20 @@ export function startAttack(f, kind, now) {
   return true;
 }
 
-/** A fighter is busy while swinging, reeling, or stunned. */
+/** A fighter is busy while swinging, reeling, stunned, dashing or taunting. */
 export function isBusy(f) {
-  return f.attack !== null || f.hitStun > 0 || f.blockStun > 0 || f.state === 'ko';
+  return f.attack !== null || f.hitStun > 0 || f.blockStun > 0 || f.state === 'ko' || f.dashT > 0 || f.state === 'taunt';
 }
 
 /** Advance one fighter one fixed step from its input snapshot. */
 export function updateFighter(f, input, dt, now) {
   f.stateT += dt;
   if (f.flash > 0) f.flash -= 1;
+  // Dash afterimages fade whatever the fighter is doing.
+  for (let i = f.ghosts.length - 1; i >= 0; i -= 1) {
+    f.ghosts[i].life -= dt;
+    if (f.ghosts[i].life <= 0) f.ghosts.splice(i, 1);
+  }
 
   if (f.state === 'ko') {
     f.koT += dt;
@@ -137,6 +155,55 @@ export function updateFighter(f, input, dt, now) {
     }
     clampToField(f);
     return;
+  }
+
+  // A taunt holds the pose for its duration, then releases.
+  if (f.state === 'taunt') {
+    f.tauntT -= dt;
+    f.vx = 0;
+    if (f.tauntT <= 0) {
+      f.state = 'idle';
+      f.stateT = 0;
+    }
+    return;
+  }
+
+  // Dash: a short burst of speed on a double-tap or Shift, ground only,
+  // with a cooldown and fading afterimages. No walking or jumping mid-dash.
+  if (f.dashT > 0) {
+    f.dashT -= dt;
+    f.vx = f.dashDir * DASH_SPEED;
+    f.x += f.vx * dt;
+    f.dashGhostT += dt;
+    if (f.dashGhostT >= 0.04) {
+      f.dashGhostT = 0;
+      f.ghosts.push({ x: f.x, y: f.y, life: 0.25, maxLife: 0.25 });
+    }
+    if (f.dashT <= 0) {
+      f.vx = 0;
+      f.state = 'idle';
+      f.stateT = 0;
+    }
+    clampToField(f);
+    return;
+  }
+  if (!f.airborne && !input.block && now >= f.dashReadyAt) {
+    let dir = 0;
+    if (input.pressedDash !== 0) dir = input.pressedDash;
+    else if (input.pressedDashKey) dir = input.left ? -1 : input.right ? 1 : f.facing;
+    if (dir !== 0) {
+      f.dashT = DASH_TIME;
+      f.dashDir = dir;
+      f.dashReadyAt = now + DASH_COOLDOWN;
+      f.dashGhostT = 0;
+      f.state = 'dash';
+      f.stateT = 0;
+      f.ghosts.push({ x: f.x, y: f.y, life: 0.25, maxLife: 0.25 });
+      f.vx = dir * DASH_SPEED;
+      f.x += f.vx * dt;
+      clampToField(f);
+      return;
+    }
   }
 
   // Blocking: planted, facing the foe, arms up. No walking while blocking.

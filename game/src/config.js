@@ -28,6 +28,13 @@ export const HITSTOP_SPECIAL = 0.25;
 export const SHAKE_HEAVY = 7;
 export const SHAKE_SPECIAL = 12;
 
+/** Dash: a short burst of speed. Double-tap a direction, or hold a
+ *  direction and press Shift. No balance change to any existing move. */
+export const DASH_SPEED = 900;
+export const DASH_TIME = 0.16;
+export const DASH_COOLDOWN = 0.5;
+export const DASH_DOUBLE_TAP_MS = 280;
+
 /** Bram the Anvil: a bulky grappler. Slow feet, long arms, hits like a forge. */
 export const BRAM = {
   id: 'bram',
