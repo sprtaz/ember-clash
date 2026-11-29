@@ -1,0 +1,222 @@
+// EMBER CLASH — the match itself: title, round intros, the fight, KOs,
+// timeouts, and the winner screen. The world owns the timer, the round
+// wins, the hitstop freeze and the screen shake; the fighters own their bodies.
+
+import { BRAM, FIELD, KITE, ROUNDS_TO_WIN, ROUND_TIME, START_GAP, STEP } from './config.js';
+import { createFighter, resetFighter, specialCooldownLeft, startAttack, updateFighter } from './fighters.js';
+import { resolveCombat, separateFighters } from './combat.js';
+import { createCpu, cpuInput } from './cpu.js';
+import { playBell, playJump, playKo, playSwing } from './audio.js';
+
+/** Phases the match moves through, in order. */
+export const PHASE_TITLE = 'title';
+export const PHASE_INTRO = 'intro';
+export const PHASE_FIGHT = 'fight';
+export const PHASE_ROUND_END = 'roundEnd';
+export const PHASE_MATCH_END = 'matchEnd';
+
+/** A fresh match: Bram on the left, Kite on the right, nobody has won yet. */
+export function createWorld() {
+  const cx = FIELD.width / 2;
+  return {
+    a: createFighter(BRAM, cx - START_GAP / 2, 1),
+    b: createFighter(KITE, cx + START_GAP / 2, -1),
+    phase: PHASE_TITLE,
+    phaseT: 0,
+    round: 1,
+    wins: [0, 0],
+    timer: ROUND_TIME,
+    time: 0,
+    hitstop: 0,
+    shake: 0,
+    sparks: [],
+    floaters: [],
+    announcement: '',
+    announceT: 0,
+    cpu: createCpu(),
+    cpuEnabled: false,
+    lastRoundWinner: null,
+    matchWinner: null,
+    timeout: false,
+  };
+}
+
+/** Back to the title screen, wins cleared. */
+export function resetMatch(world) {
+  const fresh = createWorld();
+  fresh.cpuEnabled = world.cpuEnabled;
+  Object.assign(world, fresh);
+}
+
+/** Set both fighters up for a new round at full health. */
+function startRound(world) {
+  const cx = FIELD.width / 2;
+  resetFighter(world.a, cx - START_GAP / 2, 1);
+  resetFighter(world.b, cx + START_GAP / 2, -1);
+  world.timer = ROUND_TIME;
+  world.hitstop = 0;
+  world.shake = 0;
+  world.sparks.length = 0;
+  world.floaters.length = 0;
+  world.timeout = false;
+  world.phase = PHASE_INTRO;
+  world.phaseT = 0;
+  world.announcement = `ROUND ${world.round}`;
+  world.announceT = 0;
+}
+
+/** The round's winner takes the round; two rounds take the match. */
+function endRound(world, winnerIndex) {
+  world.lastRoundWinner = winnerIndex;
+  world.wins[winnerIndex] += 1;
+  const winner = winnerIndex === 0 ? world.a : world.b;
+  const loser = winnerIndex === 0 ? world.b : world.a;
+  winner.state = 'win';
+  winner.stateT = 0;
+  winner.attack = null;
+  loser.state = 'ko';
+  loser.stateT = 0;
+  loser.koT = 0;
+  loser.attack = null;
+  if (world.wins[winnerIndex] >= ROUNDS_TO_WIN) {
+    world.matchWinner = winnerIndex;
+    world.phase = PHASE_MATCH_END;
+    world.announcement = `${winner.def.name} WINS!`;
+  } else {
+    world.phase = PHASE_ROUND_END;
+    world.announcement = world.timeout ? 'TIME UP!' : 'K.O.!';
+  }
+  world.phaseT = 0;
+  world.announceT = 0;
+  playKo();
+}
+
+/** Face each fighter toward the other; called every step. */
+function faceEachOther(world) {
+  world.a.facing = world.b.x >= world.a.x ? 1 : -1;
+  world.b.facing = world.a.x >= world.b.x ? 1 : -1;
+}
+
+/** Advance the world one fixed step from a frame's input snapshot. */
+export function stepWorld(world, snap, dt) {
+  world.time += dt;
+  if (world.announceT < 10) world.announceT += dt;
+  if (world.shake > 0) world.shake = Math.max(0, world.shake - dt * 26);
+
+  // Particles always drift, even in a freeze.
+  for (let i = world.sparks.length - 1; i >= 0; i -= 1) {
+    const s = world.sparks[i];
+    s.life -= dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.vy += 500 * dt;
+    if (s.life <= 0) world.sparks.splice(i, 1);
+  }
+  for (let i = world.floaters.length - 1; i >= 0; i -= 1) {
+    const f = world.floaters[i];
+    f.life -= dt;
+    f.y -= 46 * dt;
+    if (f.life <= 0) world.floaters.splice(i, 1);
+  }
+
+  switch (world.phase) {
+    case PHASE_TITLE: {
+      world.phaseT += dt;
+      updateFighter(world.a, blankInput(), dt, world.time);
+      updateFighter(world.b, blankInput(), dt, world.time);
+      world.a.state = 'idle';
+      world.b.state = 'idle';
+      break;
+    }
+    case PHASE_INTRO: {
+      world.phaseT += dt;
+      if (world.phaseT > 0.9 && world.announcement.startsWith('ROUND')) {
+        world.announcement = 'FIGHT!';
+        world.announceT = 0;
+        playBell();
+      }
+      if (world.phaseT >= 1.5) {
+        world.phase = PHASE_FIGHT;
+        world.phaseT = 0;
+      }
+      break;
+    }
+    case PHASE_FIGHT: {
+      if (world.hitstop > 0) {
+        world.hitstop -= dt;
+        return;
+      }
+      world.phaseT += dt;
+      world.timer -= dt;
+
+      const inputA = snap.p1;
+      const inputB = world.cpuEnabled ? cpuInput(world.cpu, world.b, world.a, world.time, dt) : snap.p2;
+
+      // Attacks fire on the press; a whiff still makes a sound.
+      if (inputA.pressedLight && startAttack(world.a, 'light', world.time)) playSwing();
+      if (inputA.pressedHeavy && startAttack(world.a, 'heavy', world.time)) playSwing();
+      if (inputA.pressedSpecial && startAttack(world.a, 'special', world.time)) playSwing();
+      if (inputB.pressedLight && startAttack(world.b, 'light', world.time)) playSwing();
+      if (inputB.pressedHeavy && startAttack(world.b, 'heavy', world.time)) playSwing();
+      if (inputB.pressedSpecial && startAttack(world.b, 'special', world.time)) playSwing();
+      if (inputA.pressedJump && !world.a.airborne) playJump();
+      if (inputB.pressedJump && !world.b.airborne) playJump();
+
+      faceEachOther(world);
+      updateFighter(world.a, inputA, dt, world.time);
+      updateFighter(world.b, inputB, dt, world.time);
+      separateFighters(world.a, world.b);
+      resolveCombat(world);
+
+      if (world.a.hp <= 0 || world.b.hp <= 0) {
+        endRound(world, world.a.hp <= 0 ? 1 : 0);
+      } else if (world.timer <= 0) {
+        world.timer = 0;
+        world.timeout = true;
+        endRound(world, world.a.hp === world.b.hp ? 0 : world.a.hp > world.b.hp ? 0 : 1);
+      }
+      break;
+    }
+    case PHASE_ROUND_END: {
+      world.phaseT += dt;
+      world.a.koT += dt;
+      world.b.koT += dt;
+      if (world.phaseT >= 2.4) {
+        world.round += 1;
+        startRound(world);
+      }
+      break;
+    }
+    case PHASE_MATCH_END: {
+      world.phaseT += dt;
+      const winner = world.matchWinner === 0 ? world.a : world.b;
+      winner.state = 'win';
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** An input snapshot with nothing pressed, for idle phases. */
+export function blankInput() {
+  return {
+    left: false, right: false, jump: false, block: false,
+    light: false, heavy: false, special: false,
+    pressedLight: false, pressedHeavy: false, pressedSpecial: false, pressedJump: false,
+  };
+}
+
+/** Seconds of special cooldown left for a fighter (0 = ready). */
+export function specialLeft(world, index) {
+  return specialCooldownLeft(index === 0 ? world.a : world.b, world.time);
+}
+
+/** Start a match from the title screen. */
+export function beginMatch(world) {
+  world.round = 1;
+  world.wins = [0, 0];
+  world.matchWinner = null;
+  world.lastRoundWinner = null;
+  startRound(world);
+}
